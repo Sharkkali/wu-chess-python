@@ -30,6 +30,8 @@ class App:
         self.client = None
         self.game_win = None
         self.my_color = chess.WHITE
+        self._net_handler = None
+        self._send_fn = None
         self._build_menu()
 
     def _build_menu(self):
@@ -120,26 +122,28 @@ class App:
         port = self.server.start()
         import socket as _s
         local_ip = _s.gethostbyname(_s.gethostname())
+        # L'hôte joue aussi : il se connecte à son propre serveur en local (1er client => Blancs)
+        self.client = GameClient('127.0.0.1', port, on_message=self._on_net)
+        if not self.client.connect():
+            messagebox.showerror('Erreur', 'Impossible de se connecter au serveur local.')
+            return
+        board = chess.Board()
+        self._setup_net_game(board, self.client.send)
         self.net_lbl.config(text=f'Serveur lancé !\nIP locale : {local_ip}:{port}\n(à donner à ton ami, port à ouvrir sur ta box)\nEn attente d\'un adversaire…')
-        self.root.update()
 
     def _on_server_event(self, ev):
         if ev.get('t') == 'peer_joined':
             self.root.after(0, lambda: self.net_lbl.config(text='Un adversaire se connecte…'))
-        elif ev.get('t') == 'start':
-            pass
 
-    def _start_online_game(self, color, send_fn, board):
-        self.my_color = color
-        def on_move(move):
-            if move is None:
-                send_fn({'t': 'reset'})
-                return
-            send_fn({'t': 'move', 'uci': move.uci()})
+    def _setup_net_game(self, board, send_fn):
+        """Prépare une partie réseau. La fenêtre s'ouvre à la réception de {"t":"start","color":...}."""
         def on_net(msg):
             def handle():
                 t = msg.get('t')
-                if t == 'move':
+                if t == 'start':
+                    color = chess.WHITE if msg.get('color') == 'w' else chess.BLACK
+                    self._open_net_window(board, send_fn, color)
+                elif t == 'move':
                     mv = chess.Move.from_uci(msg['uci'])
                     if mv in board.legal_moves and self.game_win:
                         self.game_win.apply_move(mv)
@@ -153,8 +157,17 @@ class App:
                     messagebox.showinfo('Réseau', 'Adversaire déconnecté.')
             self.root.after(0, handle)
         self._net_handler = on_net
-        self._open_game_window(board, on_move, color)
         self._send_fn = send_fn
+
+    def _open_net_window(self, board, send_fn, color):
+        """Ouvre la fenêtre de partie en ligne avec la couleur reçue du serveur."""
+        self.my_color = color
+        def on_move(move):
+            if move is None:
+                send_fn({'t': 'reset'})
+                return
+            send_fn({'t': 'move', 'uci': move.uci()})
+        self._open_game_window(board, on_move, color)
 
     def join_game(self):
         addr = simpledialog.askstring('Rejoindre', 'Adresse du serveur (IP:port) :', parent=self.root)
@@ -165,15 +178,16 @@ class App:
             port = int(port_s)
         except ValueError:
             return
-        self.client = GameClient(host, port, on_message=lambda m: self._on_net(m))
+        self.client = GameClient(host, port, on_message=self._on_net)
         if not self.client.connect():
             messagebox.showerror('Erreur', f'Impossible de se connecter à {host}:{port}')
             return
         board = chess.Board()
-        self._start_online_game(chess.BLACK, self.client.send, board)
+        self._setup_net_game(board, self.client.send)
+        self.net_lbl.config(text=f'Connecté à {host}:{port} — en attente du démarrage…')
 
     def _on_net(self, msg):
-        if hasattr(self, '_net_handler') and self._net_handler:
+        if self._net_handler:
             self._net_handler(msg)
 
     def run(self):
