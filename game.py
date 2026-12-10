@@ -1,4 +1,4 @@
-"""Moteur de jeu WU CHESS — règles via python-chess + IA minimax."""
+"""Moteur de jeu WU CHESS — règles via python-chess + IA négamax."""
 import random
 import chess
 
@@ -66,39 +66,32 @@ IA_DEPTH = {1: 1, 2: 2, 3: 3, 4: 4}
 
 
 def evaluate(board: chess.Board) -> int:
-    """Évaluation statique du point de vue des Blancs (centipions x10)."""
+    """Évaluation statique du point de vue du joueur au trait (centipions x10)."""
     if board.is_checkmate():
-        return -99999 if board.turn == chess.WHITE else 99999
+        return -99999  # le joueur au trait est échec et mat
     if board.is_game_over():
         return 0
     s = 0
     for sq, piece in board.piece_map().items():
-        idx = sq  # a1=0 .. h8=63, même orientation que les PST
-        pst = PST[piece.piece_type][idx] if piece.color == chess.WHITE else -PST[piece.piece_type][chess.square_mirror(sq)]
-        s += (1 if piece.color == chess.WHITE else -1) * (VAL[piece.piece_type] * 10 + pst)
-    return s
+        if piece.color == chess.WHITE:
+            s += VAL[piece.piece_type] * 10 + PST[piece.piece_type][sq]
+        else:
+            s -= VAL[piece.piece_type] * 10 + PST[piece.piece_type][chess.square_mirror(sq)]
+    # score global = Blancs - Noirs ; on le renvoie du point de vue du joueur au trait
+    return s if board.turn == chess.WHITE else -s
 
 
-def minimax(board: chess.Board, depth: int, alpha: int, beta: int, maximizing: bool) -> int:
+def negamax(board: chess.Board, depth: int, alpha: int, beta: int) -> int:
+    """Recherche négamax avec élagage alpha-bêta : score du point de vue du joueur au trait."""
     if depth == 0 or board.is_game_over():
         return evaluate(board)
-    if maximizing:
-        best = -float('inf')
-        for m in board.legal_moves:
-            board.push(m)
-            best = max(best, minimax(board, depth - 1, alpha, beta, False))
-            board.pop()
-            alpha = max(alpha, best)
-            if beta <= alpha:
-                break
-        return best
-    best = float('inf')
+    best = -float('inf')
     for m in board.legal_moves:
         board.push(m)
-        best = min(best, minimax(board, depth - 1, alpha, beta, True))
+        best = max(best, -negamax(board, depth - 1, -beta, -alpha))
         board.pop()
-        beta = min(beta, best)
-        if beta <= alpha:
+        alpha = max(alpha, best)
+        if alpha >= beta:
             break
     return best
 
@@ -112,7 +105,7 @@ def best_move(board: chess.Board, level: int) -> chess.Move | None:
     best, best_moves = -float('inf'), []
     for m in moves:
         board.push(m)
-        s = minimax(board, depth - 1, -float('inf'), float('inf'), True)
+        s = -negamax(board, depth - 1, -float('inf'), float('inf'))
         board.pop()
         if level == 1:
             s += (random.random() - 0.5) * 40  # niveau facile : un peu d'aléatoire
